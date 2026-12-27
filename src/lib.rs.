@@ -1,0 +1,169 @@
+/*
+ * Status Effect Timer: Sunrise/Starling native port.
+ *
+ * The original Status Effect Timer by Magnus Ihse Bursie is licensed under
+ * LGPL-3.0-only. This port preserves its minimal HUD behaviour and formatting.
+ */
+
+use mod_api::{
+    ActiveEffect, ClientHost, EffectCategory, Hooks, RenderGuiPostEvent,
+};
+use std::cmp::Ordering;
+use std::ops::ControlFlow;
+
+const TEXT_COLOR: u32 = 0x99FF_FFFF;
+const EFFECTS_LAYER: &str = "minecraft:effects";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct EffectLine {
+    duration: i32,
+    amplifier: i32,
+    ambient: bool,
+    beneficial: bool,
+}
+
+#[derive(Default)]
+struct StatusEffectTimer;
+
+#[mod_api::sunrise_mod]
+impl Hooks for StatusEffectTimer {
+    fn render_gui_post(&self, host: &dyn ClientHost, event: &mut RenderGuiPostEvent<'_>) {
+        // If vanilla did not draw its effect layer (for example, because an inventory
+        // is showing the effects list instead), there are no HUD icon positions to overlay.
+        if !matches!(host.hud_layer_bounds(EFFECTS_LAYER), Ok(Some(_))) {
+            return;
+        }
+
+        let Some(player) = host.local_player() else {
+            return;
+        };
+        let Some(living) = host.living(player.entity()) else {
+            return;
+        };
+
+        let mut effects = Vec::new();
+        let _ = living.visit_effects(host, &mut |effect: ActiveEffect| {
+            if effect.show_icon {
+                effects.push(EffectLine {
+                    duration: effect.duration,
+                    amplifier: effect.amplifier,
+                    ambient: effect.ambient,
+                    beneficial: effect.id.category(host)
+                        == Some(EffectCategory::Beneficial),
+                });
+            }
+            ControlFlow::Continue(())
+        });
+
+        draw_effect_timers(event, &mut effects);
+    }
+}
+
+fn compare_effects(a: &EffectLine, b: &EffectLine) -> Ordering {
+    // Match Sunrise's vanilla HUD effect ordering. The public mod API does not expose
+    // MobEffect's internal sort colour, so equal keys retain the game's active-effect order.
+    if (a.duration <= 32_147 || b.duration <= 32_147) && !(a.ambient && b.ambient) {
+        a.ambient
+            .cmp(&b.ambient)
+            .then((a.duration == -1).cmp(&(b.duration == -1)))
+            .then(a.duration.cmp(&b.duration))
+    } else {
+        a.ambient.cmp(&b.ambient)
+    }
+}
+
+fn draw_effect_timers(event: &mut RenderGuiPostEvent<'_>, effects: &mut [EffectLine]) {
+    // The vanilla effect HUD sorts in reverse comparator order.
+    effects.sort_by(|a, b| compare_effects(b, a));
+
+    let [screen_width, _] = event.draw.size();
+    let (mut beneficial_count, mut harmful_count) = (0usize, 0usize);
+
+    for effect in effects.iter() {
+        let (icon_x, icon_y) = if effect.beneficial {
+            beneficial_count += 1;
+            (screen_width - 25.0 * beneficial_count as f32, 1.0)
+        } else {
+            harmful_count += 1;
+            (screen_width - 25.0 * harmful_count as f32, 27.0)
+        };
+
+        let duration = format_duration(effect.duration);
+        let duration_width = event.draw.text_width(&duration);
+        event.draw.text(
+            &duration,
+            [icon_x + 13.0 - duration_width / 2.0, icon_y + 14.0],
+            TEXT_COLOR,
+            false,
+        );
+
+        if effect.amplifier > 0 {
+            let amplifier = format_amplifier(effect.amplifier);
+            let amplifier_width = event.draw.text_width(&amplifier);
+            event.draw.text(
+                &amplifier,
+                [icon_x + 22.0 - amplifier_width, icon_y + 3.0],
+                TEXT_COLOR,
+                false,
+            );
+        }
+    }
+}
+
+fn format_duration(ticks: i32) -> String {
+    if ticks == -1 {
+        return "∞".to_owned();
+    }
+
+    let seconds = ticks.max(0) / 20;
+    if seconds >= 3_600 {
+        format!("{}h", seconds / 3_600)
+    } else if seconds >= 60 {
+        format!("{}m", seconds / 60)
+    } else {
+        seconds.to_string()
+    }
+}
+
+fn format_amplifier(amplifier: i32) -> String {
+    const ROMAN: [&str; 10] = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
+    usize::try_from(amplifier)
+        .ok()
+        .and_then(|level| ROMAN.get(level))
+        .map_or_else(|| "**".to_owned(), |value| (*value).to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duration_format_matches_original_thresholds() {
+        assert_eq!(format_duration(-1), "∞");
+        assert_eq!(format_duration(0), "0");
+        assert_eq!(format_duration(1_199), "59");
+        assert_eq!(format_duration(1_200), "1m");
+        assert_eq!(format_duration(71_999), "59m");
+        assert_eq!(format_duration(72_000), "1h");
+    }
+
+    #[test]
+    fn amplifier_uses_roman_numerals_then_fallback() {
+        assert_eq!(format_amplifier(0), "I");
+        assert_eq!(format_amplifier(1), "II");
+        assert_eq!(format_amplifier(9), "X");
+        assert_eq!(format_amplifier(10), "**");
+    }
+
+    #[test]
+    fn beneficial_and_harmful_effects_keep_separate_rows() {
+        let mut effects = vec![
+            EffectLine { duration: 200, amplifier: 0, ambient: false, beneficial: false },
+            EffectLine { duration: 400, amplifier: 0, ambient: false, beneficial: true },
+        ];
+        effects.sort_by(|a, b| compare_effects(b, a));
+        assert_eq!(effects.len(), 2);
+        assert!(effects.iter().any(|effect| effect.beneficial));
+        assert!(effects.iter().any(|effect| !effect.beneficial));
+    }
+}
