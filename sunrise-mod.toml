@@ -1,0 +1,13 @@
+id = "status_effect_timer"
+name = "Status Effect Timer"
+version = "1.0.0"
+description = "Shows the remaining duration and amplifier on vanilla status-effect HUD icons."
+authors = ["SleepyS3N", "Magnus Ihse Bursie"]
+license = "LGPL-3.0-only"
+side = "client"
+api = "0.2"
+capabilities = ["registries"]
+
+[native]
+game = "26.3"
+sunrise = "074eb1d37aa7eb844faea57a2f95d7675dae6e24"
