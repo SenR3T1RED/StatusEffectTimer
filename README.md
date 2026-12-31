@@ -18,5 +18,3 @@ Features:
 - Supports infinite-duration effects.
 - Works directly with the vanilla status effect HUD.
 - Client-side functionality with no gameplay changes.
-
-Known visual issue: When multiple status effects are stacked, an additional second row may sometimes appear instead of displaying all effects in a single line. This is purely a visual issue and does not affect gameplay or the functionality of the effects.
