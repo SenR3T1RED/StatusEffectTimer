@@ -1,4 +1,3 @@
-![Status Effect Timer Banner](banner.png)
 # StatusEffectTimer
 Enhances Minecraft’s vanilla status effect HUD by displaying useful information directly on each effect icon.
 
